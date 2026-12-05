@@ -1,0 +1,58 @@
+x-app: &app
+  build: .
+  image: ${COMPOSE_PROJECT_NAME}-app
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: compute
+      POSTGRES_USER: compute
+      POSTGRES_PASSWORD: local-demo
+    volumes:
+      - data:/var/lib/postgresql/data
+      - ./db:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "compute", "-d", "compute"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  providers:
+    <<: *app
+    command: ["gunicorn", "-b", "0.0.0.0:8000", "--threads", "8", "stand.providers:app"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/control/state', timeout=2)"]
+      interval: 2s
+      timeout: 4s
+      retries: 20
+  api:
+    <<: *app
+    command: ["gunicorn", "-b", "0.0.0.0:8000", "--threads", "8", "service.main:app"]
+    environment:
+      DATABASE_URL: &db-url postgresql://compute:local-demo@db:5432/compute
+      QUOTA_URL: http://providers:8000
+      BILLING_URL: http://providers:8000
+      INFRA_URL: http://providers:8000
+      DISCOUNT_THRESHOLD_HOURS: ${DISCOUNT_THRESHOLD_HOURS:-100}
+      DISCOUNT_PERCENT: ${DISCOUNT_PERCENT:-10}
+    depends_on:
+      db: {condition: service_healthy}
+      providers: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import http.client as h; c=h.HTTPConnection('localhost',8000,timeout=2); c.request('OPTIONS','/reservations'); assert c.getresponse().status == 200"]
+      interval: 2s
+      timeout: 4s
+      retries: 20
+  tests:
+    <<: *app
+    profiles: [check]
+    environment:
+      DATABASE_URL: *db-url
+      API_URL: http://api:8000
+      STUB_URL: http://providers:8000
+    depends_on:
+      api: {condition: service_healthy}
+    command: ["python", "-m", "pytest", "-v", "tests/unit", "tests/api", "tests/contract", "tests/system"]
+
+volumes:
+  data:
