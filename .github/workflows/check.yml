@@ -1,14 +1,47 @@
 name: Проверка сервиса
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   tests:
+    name: Unit · API · Contract · System
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: Собрать образ
-        run: docker build -t reservation-tests .
-      - name: Unit и API
-        run: docker run --rm reservation-tests
+      - name: Запустить 25 сценариев в Docker Compose
+        env:
+          REPORT_DIR: ${{ runner.temp }}/compute-report
+        run: ./scripts/check.sh
+      - name: Результаты по назначению тестов
+        if: always()
+        env:
+          REPORT: ${{ runner.temp }}/compute-report/pytest.xml
+        shell: python
+        run: |
+          import os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          report = Path(os.environ["REPORT"])
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              if not report.exists():
+                  print("Отчёт pytest не сформирован. Подробности в журнале запуска.", file=summary)
+              else:
+                  cases = ET.parse(report).findall(".//testcase")
+                  print("| Группа | Прошли | Всего |", "|---|---:|---:|", sep="\n", file=summary)
+                  for group in ("unit", "api", "contract", "system"):
+                      tests = [t for t in cases if group in t.get("classname").split(".")]
+                      passed = sum(all(t.find(k) is None for k in ("failure", "error", "skipped")) for t in tests)
+                      print(f"| {group} | {passed} | {len(tests)} |", file=summary)
+      - name: Сохранить отчёт pytest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-results
+          path: ${{ runner.temp }}/compute-report/pytest.xml
+          if-no-files-found: ignore

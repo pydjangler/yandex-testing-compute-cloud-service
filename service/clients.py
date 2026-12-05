@@ -28,6 +28,10 @@ def release(url, payload):
             time.sleep(0.1 * (attempt + 1))
 
 
+def billing_operation(user_id, amount, rid, operation):
+    return dict(userId=user_id, amount=amount, reservationId=rid, operationType=operation)
+
+
 class Cloud:
     def __init__(self, quota_url, billing_url, infra_url):
         self.quota_url = quota_url.rstrip("/") + "/quota/check"
@@ -42,7 +46,7 @@ class Cloud:
             raise Refusal("QUOTA_EXCEEDED", "Квота пользователя исчерпана", 403)
 
     def hold(self, user_id, amount, rid):
-        payload = dict(userId=user_id, amount=amount, reservationId=rid, operationType="Hold")
+        payload = billing_operation(user_id, amount, rid, "Hold")
         try:
             data = post(self.billing_url, payload, 200, (402, "INSUFFICIENT_FUNDS"))
             delay = data["billingStartsIn"]
@@ -57,8 +61,7 @@ class Cloud:
             raise
 
     def release_hold(self, user_id, amount, rid):
-        release(self.billing_url, dict(userId=user_id, amount=amount, reservationId=rid,
-                                       operationType="Release"))
+        release(self.billing_url, billing_operation(user_id, amount, rid, "Release"))
 
     def reserve(self, spec, rid):
         payload = dict(reservationId=rid, userId=spec.user_id, instanceType=spec.instance_type,
