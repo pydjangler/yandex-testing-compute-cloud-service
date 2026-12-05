@@ -1,0 +1,14 @@
+name: Проверка сервиса
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Собрать образ
+        run: docker build -t reservation-tests .
+      - name: Unit и API
+        run: docker run --rm reservation-tests
